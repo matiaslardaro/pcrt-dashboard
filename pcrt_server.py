@@ -405,7 +405,8 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
             for nombre in ("pcrt_server.log.anterior", "pcrt_server.log"):
                 try:
                     with open(os.path.join(HERE, nombre), "r", errors="replace") as f:
-                        lineas = f.readlines()[-80:]
+                        # sin los GET /version (uno cada 30s): tapaban todo lo que importa
+                        lineas = [l for l in f.readlines() if "GET /version" not in l][-120:]
                     partes.append(f"===== {nombre} =====\n" + "".join(lineas))
                 except OSError:
                     partes.append(f"===== {nombre} (no existe) =====\n")

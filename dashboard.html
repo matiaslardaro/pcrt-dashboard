@@ -556,7 +556,23 @@ function cajaLog(msg){
 function cajaLogYa(msg){ cajaLog(msg); cajaGuardar(); }
 window.addEventListener('error', e => cajaLogYa('ERROR JS: ' + e.message + ' (' + (e.filename||'').split('/').pop() + ':' + e.lineno + ')'));
 window.addEventListener('unhandledrejection', e => cajaLogYa('ERROR promesa: ' + (e.reason && (e.reason.message || e.reason))));
-document.addEventListener('visibilitychange', () => cajaLogYa('Pantalla ' + (document.hidden ? 'oculta (segundo plano / bloqueo)' : 'visible')));
+// desde cuando la pantalla esta visible: al volver de segundo plano/bloqueo el socket suele estar muerto
+// (Android congela Chrome y Termux), y eso NO es un corte en carrera: no se sube diagnostico
+let visibleDesde = document.hidden ? null : Date.now();
+document.addEventListener('visibilitychange', () => {
+  visibleDesde = document.hidden ? null : Date.now();
+  cajaLogYa('Pantalla ' + (document.hidden ? 'oculta (segundo plano / bloqueo)' : 'visible'));
+});
+// un corte "de verdad" = pasa con la pantalla prendida, hace rato visible y recibiendo datos hasta recien.
+// Si no, es el celu que se durmio / cerraron la app: lo anotamos en la caja negra pero no se reporta
+function esCorteReal(){
+  return !paginaSaliendo && !document.hidden && visibleDesde != null && Date.now() - visibleDesde > 10000 &&
+    lastWsMsgAt && Date.now() - lastWsMsgAt < 30000;
+}
+function marcarCorteReal(motivo){
+  if(esCorteReal()){ try{ localStorage.setItem('pcrt_huboCorte', motivo); }catch(e){} }
+  else cajaLog('(no se reporta: pantalla oculta o recien vuelta de segundo plano)');
+}
 let paginaSaliendo = false; // al cerrar/recargar el socket se cierra a proposito: no es un corte
 window.addEventListener('pagehide', () => { paginaSaliendo = true; cajaLogYa('Pagina cerrada / recargada'); });
 window.addEventListener('online', () => cajaLog('Wifi: online'));
@@ -1562,8 +1578,8 @@ setInterval(() => {
   if(ws && ws.readyState === WebSocket.OPEN && Date.now() - lastWsMsgAt > 5000){
     const statusText = document.getElementById('connStatus');
     statusText.textContent = 'Conexion trabada, reconectando...';
-    try{ localStorage.setItem('pcrt_huboCorte', 'conexion zombie'); }catch(e){}
     cajaLogYa('Conexion zombie: ' + Math.round((Date.now()-lastWsMsgAt)/1000) + 's sin datos con el socket abierto');
+    marcarCorteReal('conexion zombie');
     statusText.style.color = 'var(--amber)';
     document.getElementById('statusDot').classList.remove('on');
     connect();
@@ -1665,9 +1681,12 @@ function connect(){
     cajaLogYa('WebSocket conectado a ' + host + ':' + port);
     // hubo un corte antes de esta conexion (aunque se haya cerrado y abierto todo): mandamos el diagnostico
     if(localStorage.getItem('pcrt_huboCorte')){
-      const motivo = localStorage.getItem('pcrt_huboCorte');
       setTimeout(async () => {
-        if(await subirDiagnostico(motivo)) localStorage.removeItem('pcrt_huboCorte');
+        // se "reclama" antes de subir: si hay dos pestañas abiertas, solo una lo manda (antes llegaba duplicado)
+        const motivo = localStorage.getItem('pcrt_huboCorte');
+        if(!motivo) return;
+        localStorage.removeItem('pcrt_huboCorte');
+        if(!(await subirDiagnostico(motivo))) try{ localStorage.setItem('pcrt_huboCorte', motivo); }catch(e){}
       }, 8000);
     }
     clearTimeout(openTimeout);
@@ -1680,8 +1699,8 @@ function connect(){
     requestWakeLock();
   };
   ws.onclose = (ev) => {
-    if(lastWsMsgAt && !paginaSaliendo) try{ localStorage.setItem('pcrt_huboCorte', 'WebSocket cerrado codigo ' + (ev && ev.code)); }catch(e){}
     cajaLogYa('WebSocket cerrado (codigo ' + (ev && ev.code) + ', fallos seguidos ' + (fallosSeguidos+1) + ', ' + (lastWsMsgAt ? Math.round((Date.now()-lastWsMsgAt)/1000) + 's desde el ultimo dato' : 'nunca llego un dato') + ')');
+    if(fallosSeguidos === 0) marcarCorteReal('WebSocket cerrado codigo ' + (ev && ev.code));
     if(++fallosSeguidos >= 3) document.getElementById('conf').classList.remove('collapsed');
     document.getElementById('statusDot').classList.remove('on');
     limpiarHud();
