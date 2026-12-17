@@ -1547,6 +1547,11 @@ const TRACK_ID_CONFIRM_COUNT = 5; // idem, para no resetear por un trackId glitc
 
 let reconnectTimer = null;
 let fallosSeguidos = 0; // conexiones fallidas seguidas: a la 3ra se vuelve a mostrar el panel de IP/puerto
+let caidoDesde = null;   // desde cuando no hay server (para anotar cuanto duro la caida)
+// con el server caido el dashboard reintenta cada 3s y cada intento anotaba ~6 lineas: en un minuto
+// llenaba la caja negra y el diagnostico subido perdia justo el momento del corte. Desde el 3er
+// fallo solo anotamos un resumen cada 10 intentos
+function logReintento(){ return fallosSeguidos < 3 || fallosSeguidos % 10 === 0; }
 let manualDisconnect = false;
 let wakeLock = null;
 
@@ -1604,7 +1609,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if(!el) return;
   new MutationObserver(() => {
     const t = el.textContent;
-    if(t && t !== ultimoStatusLogueado){ ultimoStatusLogueado = t; cajaLog('Estado: ' + t); }
+    if(t && t !== ultimoStatusLogueado){ ultimoStatusLogueado = t; if(logReintento()) cajaLog('Estado: ' + t); }
   }).observe(el, {childList:true, characterData:true, subtree:true});
 });
 
@@ -1690,6 +1695,8 @@ function connect(){
       }, 8000);
     }
     clearTimeout(openTimeout);
+    if(caidoDesde) cajaLogYa('Server de vuelta tras ' + fallosSeguidos + ' intentos fallidos (' + Math.round((Date.now()-caidoDesde)/1000) + 's sin conexion)');
+    caidoDesde = null;
     fallosSeguidos = 0;
     lastWsMsgAt = Date.now();
     statusText.textContent = 'Conectado';
@@ -1699,7 +1706,9 @@ function connect(){
     requestWakeLock();
   };
   ws.onclose = (ev) => {
-    cajaLogYa('WebSocket cerrado (codigo ' + (ev && ev.code) + ', fallos seguidos ' + (fallosSeguidos+1) + ', ' + (lastWsMsgAt ? Math.round((Date.now()-lastWsMsgAt)/1000) + 's desde el ultimo dato' : 'nunca llego un dato') + ')');
+    if(fallosSeguidos === 0) caidoDesde = Date.now();
+    if(fallosSeguidos < 3 || (fallosSeguidos+1) % 10 === 0)
+      cajaLogYa('WebSocket cerrado (codigo ' + (ev && ev.code) + ', fallos seguidos ' + (fallosSeguidos+1) + ', ' + (lastWsMsgAt ? Math.round((Date.now()-lastWsMsgAt)/1000) + 's desde el ultimo dato' : 'nunca llego un dato') + ')');
     if(fallosSeguidos === 0) marcarCorteReal('WebSocket cerrado codigo ' + (ev && ev.code));
     if(++fallosSeguidos >= 3) document.getElementById('conf').classList.remove('collapsed');
     document.getElementById('statusDot').classList.remove('on');
@@ -1712,7 +1721,7 @@ function connect(){
     scheduleReconnect();
   };
   ws.onerror = () => {
-    cajaLog('WebSocket error');
+    if(logReintento()) cajaLog('WebSocket error');
     document.getElementById('statusDot').classList.remove('on');
     statusText.textContent = 'Error de conexion (bridge apagado o IP/puerto mal)';
     statusText.style.color = 'var(--red)';
