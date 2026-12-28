@@ -1265,6 +1265,31 @@ function toggleModoFecha(){
     localStorage.removeItem('pcrt_fechaId');
   }
   renderModoFecha();
+  avisarEstado();
+}
+
+// ---- aviso a la web del campeonato: dashboard abierto, FECHA prendida y PS5 conectada ----
+// Asi se ve antes de largar quien esta listo. Si falla no pasa nada: no toca la telemetria ni las subidas.
+let ps5Ok = false;
+const DASH_EQUIPO = (() => {
+  let id = null;
+  try{ id = localStorage.getItem('pcrt_equipo'); }catch(e){}
+  if(!id){ id = Math.random().toString(36).slice(2, 12) + Date.now().toString(36); try{ localStorage.setItem('pcrt_equipo', id); }catch(e){} }
+  return id;
+})();
+let avisandoEstado = false;
+async function avisarEstado(){
+  const driverId = PILOT_DRIVER_IDS[currentPilot];
+  if(!driverId || !sbClient || document.hidden || avisandoEstado) return;
+  avisandoEstado = true;
+  try{
+    let pendientes = 0;
+    try{ pendientes = (JSON.parse(localStorage.getItem(ARCHIVE_STORAGE_KEY)) || []).filter(e => e.esFecha && !e.subida).length; }catch(e){}
+    await sbClient.rpc('dash_avisar', { p_driver: driverId, p_equipo: DASH_EQUIPO, p_fecha: modoFecha,
+      p_ps5: ps5Ok && !!ws && ws.readyState === WebSocket.OPEN && Date.now() - lastWsMsgAt < 5000, p_pendientes: pendientes })
+      .abortSignal(AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined);
+  }catch(e){ /* sin internet: se avisa en la proxima */ }
+  finally{ avisandoEstado = false; }
 }
 
 function renderModoFecha(){
@@ -1793,6 +1818,7 @@ function connect(){
       document.getElementById('debugContent').textContent = JSON.stringify(d, null, 2);
     }
 
+    ps5Ok = d.connected !== false; // en los menus tambien llegan paquetes
     if(d.connected === false){
       marcarCorte(false);
       // el server no recibe paquetes nuevos de la PS5 hace rato (UDP cortado,
@@ -2330,6 +2356,9 @@ restaurarSesionActual();
 renderModoFecha();
 reintentarSubidasPendientes();
 setInterval(reintentarSubidasPendientes, 120000);
+setTimeout(avisarEstado, 4000);
+setInterval(avisarEstado, 25000);
+document.addEventListener('visibilitychange', avisarEstado);
 function hideSplash(){
   const el = document.documentElement;
   const reqFs = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
