@@ -1,6 +1,6 @@
 # PCRT Dashboard
 
-Telemetría de Gran Turismo 7 en vivo en el celu o la tablet, para Team PCRT (Matias, Mariano, Luciano, Walter): marcha, LEDs de cambio, tiempos, delta, gomas, nafta y más, en un display estilo GT3.
+Telemetría de Gran Turismo 7 en vivo en el celu o la tablet, para Team PCRT (Matias, Mariano, Luciano, Walter, Martin, Julián): marcha, LEDs de cambio, tiempos, delta, gomas, nafta y más, en un display estilo GT3.
 
 Cada carrera que corras con la palanca **FECHA** prendida se sube sola a la web del campeonato, en la pestaña **Telemetría**.
 
