@@ -178,6 +178,22 @@
     color:var(--dim); font-weight:600; transition:color .15s;
   }
   #fechaToggle.active #fechaLabel{color:var(--green);}
+  /* los demas ya tienen FECHA prendida y este no: en pista solo titila la palanca, en el menu sale el cartel */
+  #fechaToggle.falta #fechaLight{background:var(--amber); box-shadow:0 0 8px var(--amber); animation:faltaFecha 1s steps(2,jump-none) infinite;}
+  #fechaToggle.falta #fechaLabel{color:var(--amber);}
+  @keyframes faltaFecha{from{opacity:1;} to{opacity:.25;}}
+  #avisoFecha{
+    display:none; position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:60;
+    box-sizing:border-box; width:min(440px,calc(100vw - 24px)); max-height:calc(100vh - 16px); overflow:auto;
+    padding:18px; text-align:center; background:#12161f; border:2px solid var(--amber); border-radius:12px;
+    box-shadow:0 0 0 100vmax rgba(0,0,0,.55);
+  }
+  #avisoFecha.show{display:block;}
+  #avisoFecha b{display:block; font-size:22px; color:var(--amber);}
+  #avisoFecha p{margin:6px 0 14px; font-size:16px; line-height:1.35; color:#fff;}
+  #avisoFecha div{display:flex; gap:10px;}
+  #avisoFecha button{flex:1; min-height:48px; border:0; border-radius:8px; font:inherit; font-size:17px; font-weight:800; cursor:pointer; background:#2a3140; color:#fff;}
+  #avisoFecha button.si{flex:1.6; background:var(--green); color:#06140d;}
   #fsBtn, #confToggle{
     background:none; border:1px solid var(--line); color:var(--dim);
     border-radius:4px; padding:4px 8px; font-size:11px; cursor:pointer;
@@ -760,6 +776,12 @@ async function recuperarCarrerasDeFecha(archivo){
   </div>
 </div>
 
+<div id="avisoFecha" role="alert">
+  <b>Prendé FECHA</b>
+  <p>Otros pilotos ya la tienen prendida. Sin eso, tus carreras pueden no subirse.</p>
+  <div><button class="si" onclick="prenderFechaAviso()">Prender FECHA</button><button onclick="posponerAvisoFecha()">Ahora no</button></div>
+</div>
+
 <div id="splash">
   <div id="splashContent">
     <div id="splashPortrait"><img id="splashPhotoImg" alt=""></div>
@@ -1260,6 +1282,7 @@ function toggleModoFecha(){
     // nueva fecha: se genera un id que agrupa todas las carreras que se suban mientras la palanca siga prendida
     fechaId = crypto.randomUUID();
     localStorage.setItem('pcrt_fechaId', fechaId);
+    usoFecha();
   }else{
     fechaId = null;
     localStorage.removeItem('pcrt_fechaId');
@@ -1290,6 +1313,57 @@ async function avisarEstado(){
       .abortSignal(AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined);
   }catch(e){ /* sin internet: se avisa en la proxima */ }
   finally{ avisandoEstado = false; }
+}
+
+// ---- FECHA se apaga sola: a las 12 horas de prenderla o de la ultima vuelta de carrera ----
+// Si queda prendida, las carreras de otro dia se suben como si fueran de la fecha.
+const FECHA_USO_KEY = 'pcrt_fechaUso';
+const FECHA_VENCE_MS = 12*60*60*1000;
+const FECHA_GRACIA_MS = 30*60*1000; // si justo esta en pista se espera, para no cortarla en plena carrera
+function usoFecha(){ try{ localStorage.setItem(FECHA_USO_KEY, String(Date.now())); }catch(e){} }
+function enPista(){ return ps5Ok && corteDesde == null && Date.now() - lastWsMsgAt < 5000; }
+function vencerFecha(){
+  if(!modoFecha) return;
+  const uso = Number(localStorage.getItem(FECHA_USO_KEY)), pasado = Date.now() - uso;
+  if(!uso || pasado < 0){ usoFecha(); return; } // prendida desde antes de esta version, o cambio la hora del celu
+  if(pasado < FECHA_VENCE_MS || (enPista() && pasado < FECHA_VENCE_MS + FECHA_GRACIA_MS)) return;
+  cajaLogYa('FECHA se apago sola: ' + Math.round(pasado/3600000) + ' h sin carreras');
+  toggleModoFecha();
+}
+
+// ---- aviso "prende FECHA": al menos otros dos pilotos la tienen prendida y este no ----
+const AVISO_FECHA_KEY = 'pcrt_avisoFechaHasta';
+const AVISO_FECHA_POSPONE_MS = 2*60*60*1000;
+let avisoFechaHasta = Number(localStorage.getItem(AVISO_FECHA_KEY)) || 0;
+let faltaFecha = false;
+let mirandoFecha = false;
+async function mirarFechaDeOtros(){
+  const driverId = PILOT_DRIVER_IDS[currentPilot];
+  if(modoFecha || !driverId || !sbClient){ faltaFecha = false; renderAvisoFecha(); return; }
+  if(document.hidden || mirandoFecha) return;
+  mirandoFecha = true;
+  try{
+    const { data, error } = await sbClient.rpc('dash_listos').abortSignal(AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined);
+    faltaFecha = !error && Array.isArray(data) &&
+      new Set(data.filter(x => x.fecha && x.driver_id !== driverId).map(x => x.driver_id)).size >= RECUPERAR_MIN_PILOTOS;
+  }catch(e){ faltaFecha = false; } // sin internet no se avisa nada
+  finally{ mirandoFecha = false; }
+  renderAvisoFecha();
+}
+function renderAvisoFecha(){
+  const falta = faltaFecha && !modoFecha;
+  const pospuesto = avisoFechaHasta > Date.now();
+  document.getElementById('fechaToggle').classList.toggle('falta', falta);
+  document.getElementById('avisoFecha').classList.toggle('show', falta && !pospuesto && !enPista());
+}
+function prenderFechaAviso(){
+  if(!modoFecha) toggleModoFecha();
+  renderAvisoFecha();
+}
+function posponerAvisoFecha(){
+  avisoFechaHasta = Date.now() + AVISO_FECHA_POSPONE_MS;
+  try{ localStorage.setItem(AVISO_FECHA_KEY, String(avisoFechaHasta)); }catch(e){}
+  renderAvisoFecha(); // la palanca sigue titilando
 }
 
 function renderModoFecha(){
@@ -2112,7 +2186,7 @@ function connect(){
               if(lastCarLabel) sesionCarLabel = lastCarLabel;
               if(lastTrackLabel) sesionTrackLabel = lastTrackLabel;
               sesionUltimaVueltaTs = Date.now();
-              if(modoFecha){ sesionEsFecha = true; sesionFechaId = fechaId; }
+              if(modoFecha){ sesionEsFecha = true; sesionFechaId = fechaId; if(totalLaps > 0) usoFecha(); }
             }
             if(!yaRegistrada) lapHistory.push({
               lapNum: lapTrack.lastLapNum,
@@ -2359,6 +2433,13 @@ setInterval(reintentarSubidasPendientes, 120000);
 setTimeout(avisarEstado, 4000);
 setInterval(avisarEstado, 25000);
 document.addEventListener('visibilitychange', avisarEstado);
+vencerFecha();
+setInterval(vencerFecha, 60000);
+document.addEventListener('visibilitychange', vencerFecha);
+setTimeout(mirarFechaDeOtros, 5000);
+setInterval(mirarFechaDeOtros, 25000);
+setInterval(renderAvisoFecha, 1000); // el cartel se corre apenas sale a pista
+document.addEventListener('visibilitychange', mirarFechaDeOtros);
 function hideSplash(){
   const el = document.documentElement;
   const reqFs = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
