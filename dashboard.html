@@ -1235,6 +1235,15 @@ let sesionTrackLabel = '';
 let sesionUltimaVueltaTs = null;
 let sesionEsFecha = false;
 let sesionFechaId = null;
+// posicion de largada: GT7 la manda solo hasta que arranca la carrera (despues -1). Se guarda la ultima
+// vista y se anota en la vuelta 1, asi viaja con las vueltas a la recuperacion, el archivo y la subida
+let largada = null; // {pos, ts}
+const LARGADA_VIGENTE_MS = 5*60*1000;
+function largadaDeVuelta1(lapNum, totalLaps, timeMs, ahora){
+  if(lapNum !== 1 || !(totalLaps > 0)) return {};
+  const l = largada; largada = null; // la proxima carrera trae la suya
+  return l && ahora - l.ts < timeMs + LARGADA_VIGENTE_MS ? { startPos: l.pos } : {};
+}
 
 // ---- modo fecha: cuando esta activo, las sesiones de carrera (vueltas fijas) se archivan como oficiales ----
 const SESSION_STORAGE_KEY = 'pcrt_sesionActual';
@@ -1837,6 +1846,7 @@ function connect(){
     const calcMaxSpeed = pick(d, 'calc_max_speed');
     const timeOfDayMs = pick(d, 'time_of_day_ms');
     const startPos = pick(d, 'race_start_pos');
+    if(startPos > 0) largada = { pos: startPos, ts: Date.now() };
     const carCode = pick(d, 'car_code');
     if(carCode != null && carCode !== lastCarCode){
       lastCarCode = carCode;
@@ -2084,7 +2094,8 @@ function connect(){
               outLap: esSalidaDeBoxes,
               s1Ms: lapTrack.sectorTimes[0] ?? null,
               s2Ms: lapTrack.sectorTimes[1] ?? null,
-              s3Ms: s3CerradoEstaVuelta
+              s3Ms: s3CerradoEstaVuelta,
+              ...largadaDeVuelta1(lapTrack.lastLapNum, totalLaps, last, Date.now())
             });
             if(document.getElementById('lapHistoryPanel').classList.contains('open')) renderLapHistory();
             renderMiniLapList();
